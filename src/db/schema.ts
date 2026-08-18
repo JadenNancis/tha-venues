@@ -44,11 +44,43 @@ export const facilities = sqliteTable("facilities", {
       "play_park",
       "sporting_complex",
       "hall",
+      "community_centre",
+      "stadium",
+      "pavilion",
+      "auditorium",
+      "theatre",
+      "amphitheatre",
+      "library",
+      "cultural_complex",
+      "government",
+      "aquatic",
     ],
   }).notNull(),
   description: text("description"),
   address: text("address").notNull(),
   community: text("community").notNull(),
+  indoorOutdoor: text("indoor_outdoor", {
+    enum: ["indoor", "outdoor", "both"],
+  }),
+  // How confidently the facility can actually be booked by the public.
+  // Research-derived; see src/data/venues.ts for the evidence per venue.
+  bookingStatus: text("booking_status", {
+    enum: [
+      "confirmed", // THA publishes a booking route
+      "likely", // public facility; booking handled by owning division
+      "unverified", // facility confirmed; private hire needs confirmation
+      "permission", // government/official facility; approval required
+      "historical", // in THA records; current status unverified
+      "component", // pavilion/court/etc. within a larger facility
+    ],
+  }),
+  // THA division that administers bookings for this facility.
+  bookingAuthority: text("booking_authority"),
+  bookingPhone: text("booking_phone"),
+  bookingEmail: text("booking_email"),
+  // Evidence URLs backing the record.
+  sources: text("sources", { mode: "json" }).$type<string[]>(),
+  researchNotes: text("research_notes"),
   // Capacity / scale
   capacity: integer("capacity"),
   // Pricing (TTD). null = free / apply directly.

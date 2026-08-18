@@ -1,5 +1,6 @@
 import type { BookingStatus } from "@/lib/bookings";
 import type { Facility } from "@/db/schema";
+import { BOOKING_STATUS_LABELS } from "@/data/venues";
 
 export function cn(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -12,6 +13,16 @@ export const FACILITY_TYPE_LABELS: Record<Facility["type"], string> = {
   play_park: "Play park",
   sporting_complex: "Sporting complex",
   hall: "Hall",
+  community_centre: "Community centre",
+  stadium: "Stadium",
+  pavilion: "Pavilion",
+  auditorium: "Auditorium",
+  theatre: "Theatre",
+  amphitheatre: "Amphitheatre",
+  library: "Library",
+  cultural_complex: "Cultural complex",
+  government: "Government facility",
+  aquatic: "Aquatic centre",
 };
 
 export const EVENT_TYPE_LABELS: Record<string, string> = {
@@ -52,6 +63,38 @@ export function StatusBadge({ status }: { status: BookingStatus }) {
     >
       <span className="h-1.5 w-1.5 rounded-full bg-current" />
       {STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+// How confidently the THA makes the facility available for public booking
+// (research-derived; see src/data/venues.ts).
+const BOOKING_STATUS_STYLES: Record<
+  NonNullable<Facility["bookingStatus"]>,
+  string
+> = {
+  confirmed: "bg-green-bg text-success border-success/30",
+  likely: "bg-accent-soft text-accent-deep border-accent/30",
+  unverified: "bg-amber-bg text-warn border-warn/30",
+  permission: "bg-red-bg text-danger border-danger/30",
+  historical: "bg-line/40 text-muted border-line",
+  component: "bg-line/40 text-muted border-line",
+};
+
+export function BookingStatusBadge({
+  status,
+}: {
+  status: NonNullable<Facility["bookingStatus"]>;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+        BOOKING_STATUS_STYLES[status]
+      )}
+    >
+      <span className="h-1.5 w-1.5 rounded-full bg-current" />
+      {BOOKING_STATUS_LABELS[status]}
     </span>
   );
 }

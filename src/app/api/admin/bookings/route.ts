@@ -5,9 +5,8 @@ import { bookings, facilities, users } from "@/db/schema";
 import { requireRole } from "@/lib/auth";
 
 export async function GET(req: Request) {
-  let session;
   try {
-    session = await requireRole("admin", "staff");
+    await requireRole("admin", "staff");
   } catch {
     return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
   }

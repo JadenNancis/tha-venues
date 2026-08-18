@@ -1,19 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { cn } from "@/lib/ui";
 
 type Slot = { start: string; end: string; free: boolean };
 type DaySlots = { date: string; slots: Slot[] };
 
 function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function addDays(iso: string, n: number): string {
-  const d = new Date(`${iso}T00:00:00`);
-  d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
+  const [y, m, d] = iso.split("-").map(Number);
+  const date = new Date(y, m - 1, d + n);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
 function formatDay(iso: string): string {
@@ -34,28 +35,31 @@ export function AvailabilityGrid({
 }) {
   const [days, setDays] = useState<DaySlots[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [selected, setSelected] = useState<{ date: string; start: string; end: string } | null>(null);
 
-  const load = useCallback(async () => {
-    setError(null);
-    const from = todayISO();
-    const to = addDays(from, 7);
-    const res = await fetch(
-      `/api/availability?facilityId=${encodeURIComponent(facilityId)}&from=${from}&to=${to}`
-    );
-    if (!res.ok) {
-      const body = await res.json().catch(() => null);
-      setError(body?.message ?? "Could not load availability.");
-      setDays(null);
-      return;
-    }
-    const body = await res.json();
-    setDays(body.slots as DaySlots[]);
-  }, [facilityId]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    void (async () => {
+      const from = todayISO();
+      const to = addDays(from, 7);
+      const res = await fetch(
+        `/api/availability?facilityId=${encodeURIComponent(facilityId)}&from=${from}&to=${to}`
+      );
+      if (cancelled) return;
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(body?.message ?? "Could not load availability.");
+        setDays(null);
+        return;
+      }
+      setDays(body.slots as DaySlots[]);
+      setError(null);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [facilityId, refreshKey]);
 
   return (
     <div>
@@ -64,7 +68,7 @@ export function AvailabilityGrid({
           Availability — next 7 days
         </h2>
         <button
-          onClick={() => void load()}
+          onClick={() => setRefreshKey((k) => k + 1)}
           className="rounded-[var(--radius-sm)] border border-line px-3 py-1.5 text-sm text-ink-soft transition-colors hover:border-accent hover:text-accent-deep"
         >
           Refresh

@@ -31,13 +31,25 @@ npm install
 cp .env.example .env.local   # then set a real SESSION_SECRET
 npx drizzle-kit generate      # create migrations from src/db/schema.ts
 npx drizzle-kit migrate       # apply migrations
-npm run db:seed               # admin user + 8 seeded THA facilities
+npm run db:seed               # admin user + 100+ THA facilities (idempotent)
 
 npm run dev                   # http://localhost:3000
 ```
 
 Seed sign-in: `admin@tha-venues.test` / `admin123` (change `ADMIN_EMAIL` /
 `ADMIN_PASSWORD` in `.env.local` before seeding in any shared environment).
+
+## Venue data
+
+The facility catalogue is seeded from the research dataset in
+`src/data/venues.ts` — 100 THA venues (THA-001..THA-100) ingested from THA
+community and sport research. Each record carries a booking status (confirmed
+booking route, public use / booking likely, unverified, permission required,
+historical, or component of a larger facility), the THA booking authority and
+contact, amenities, and source links. Only `confirmed` and `likely` venues are
+bookable online; the rest direct visitors to the booking authority.
+`npm run db:seed` is idempotent — re-running it upserts the dataset without
+duplicating records.
 
 ## Scripts
 

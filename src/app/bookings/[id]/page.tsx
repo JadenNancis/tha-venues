@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { db } from "@/db";
 import { getBookingWithDetails } from "@/lib/bookings";
 import { requireUser } from "@/lib/auth";
 import { StatusBadge, EVENT_TYPE_LABELS, formatMoney } from "@/lib/ui";
@@ -32,7 +31,7 @@ export default async function BookingDetailPage({
   const detail = await getBookingWithDetails(id);
   if (!detail) notFound();
 
-  const { booking, facility, user, events } = detail;
+  const { booking, facility, events } = detail;
   if (session.role === "user" && booking.userId !== session.userId) notFound();
 
   return (

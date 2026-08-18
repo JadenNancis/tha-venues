@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   bookingEvents,
@@ -19,9 +19,13 @@ export const BOOKING_STATUSES = [
 ] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 
+// Facility bookingStatus values for which the THA has published (or clearly
+// administers) a booking route. Other statuses must be enquired about offline.
+export const BOOKABLE_FACILITY_STATUSES = new Set(["confirmed", "likely"]);
+
 // Allowed transitions per role tier.
 const STAFF_TRANSITIONS: Record<BookingStatus, BookingStatus[]> = {
-  submitted: ["under_review", "cancelled"],
+  submitted: ["under_review", "approved", "rejected", "cancelled"],
   under_review: ["approved", "rejected", "cancelled"],
   approved: ["completed", "cancelled"],
   rejected: ["submitted", "cancelled"],
@@ -82,6 +86,14 @@ export async function createBooking(
 
   if (!facility) throw new BookingError("Facility not found");
   if (!facility.active) throw new BookingError("Facility is not available for booking");
+  if (
+    facility.bookingStatus != null &&
+    !BOOKABLE_FACILITY_STATUSES.has(facility.bookingStatus)
+  ) {
+    throw new BookingError(
+      "This facility is not bookable online yet. Contact the booking authority to enquire."
+    );
+  }
 
   const start = new Date(input.startAt);
   const end = new Date(input.endAt);
@@ -145,27 +157,31 @@ export async function createBooking(
   const reference = await nextReference();
 
   const bookingId = crypto.randomUUID();
-  await db.transaction(async (tx) => {
-    await tx.insert(bookings).values({
-      id: bookingId,
-      reference,
-      facilityId: facility.id,
-      userId: input.userId,
-      eventType: input.eventType,
-      eventTitle: input.eventTitle,
-      expectedAttendees: input.expectedAttendees,
-      startAt: start,
-      endAt: end,
-      status: "submitted",
-      feeAmount: computeFee(facility, start, end),
-    });
-    await tx.insert(bookingEvents).values({
-      id: crypto.randomUUID(),
-      bookingId,
-      toStatus: "submitted",
-      note: "Booking submitted",
-      actorId: input.userId,
-    });
+  db.transaction((tx) => {
+    tx.insert(bookings)
+      .values({
+        id: bookingId,
+        reference,
+        facilityId: facility.id,
+        userId: input.userId,
+        eventType: input.eventType,
+        eventTitle: input.eventTitle,
+        expectedAttendees: input.expectedAttendees,
+        startAt: start,
+        endAt: end,
+        status: "submitted",
+        feeAmount: computeFee(facility, start, end),
+      })
+      .run();
+    tx.insert(bookingEvents)
+      .values({
+        id: crypto.randomUUID(),
+        bookingId,
+        toStatus: "submitted",
+        note: "Booking submitted",
+        actorId: input.userId,
+      })
+      .run();
   });
 
   revalidatePath("/facilities/[slug]");
@@ -217,7 +233,7 @@ export async function transitionBooking(
     throw new BookingError(`Cannot change booking from ${from} to ${to}`);
   }
 
-  await db.transaction(async (tx) => {
+  db.transaction((tx) => {
     const patch: Partial<typeof booking> = { status: to };
     if (to === "approved") {
       patch.reviewedById = actorId;
@@ -235,19 +251,17 @@ export async function transitionBooking(
     if (to === "completed") {
       patch.completedAt = new Date();
     }
-    await tx
-      .update(bookings)
-      .set(patch)
-      .where(eq(bookings.id, bookingId));
-
-    await tx.insert(bookingEvents).values({
-      id: crypto.randomUUID(),
-      bookingId,
-      fromStatus: from,
-      toStatus: to,
-      note: note ?? null,
-      actorId,
-    });
+    tx.update(bookings).set(patch).where(eq(bookings.id, bookingId)).run();
+    tx.insert(bookingEvents)
+      .values({
+        id: crypto.randomUUID(),
+        bookingId,
+        fromStatus: from,
+        toStatus: to,
+        note: note ?? null,
+        actorId,
+      })
+      .run();
   });
 
   revalidatePath("/bookings");
@@ -275,6 +289,8 @@ export async function getBookingWithDetails(bookingId: string) {
     booking: first.booking,
     facility: first.facility,
     user: first.user,
-    events: rows.map((r) => r.events).filter(Boolean),
+    events: rows
+      .map((r) => r.events)
+      .filter((e): e is NonNullable<typeof e> => e != null),
   };
 }

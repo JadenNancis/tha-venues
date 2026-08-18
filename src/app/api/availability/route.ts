@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { getAvailability } from "@/lib/availability";
 
+/** Parse a yyyy-mm-dd query param as a LOCAL midnight, not UTC. */
+function parseDay(iso: string): Date {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const facilityId = searchParams.get("facilityId");
@@ -14,9 +20,12 @@ export async function GET(req: Request) {
     );
   }
 
-  const fromDate = new Date(from);
-  const toDate = new Date(to);
-  if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+  const fromDate = parseDay(from);
+  const toDate = parseDay(to);
+  if (
+    Number.isNaN(fromDate.getTime()) ||
+    Number.isNaN(toDate.getTime())
+  ) {
     return NextResponse.json(
       { error: "INVALID_DATE", message: "from/to must be valid dates" },
       { status: 400 }
