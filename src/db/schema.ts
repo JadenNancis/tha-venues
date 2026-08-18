@@ -1,0 +1,146 @@
+import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
+
+// Shared timestamp helper: SQLite stores unix ms.
+export const timestamps = {
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+};
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  name: text("name").notNull(),
+  passwordHash: text("password_hash"),
+  role: text("role", { enum: ["admin", "staff", "user"] })
+    .notNull()
+    .default("user"),
+  // Identity layer integration (TobagoID/OIDC). Single pluggable point.
+  identityProvider: text("identity_provider", {
+    enum: ["local", "tobagoid", "oidc"],
+  })
+    .notNull()
+    .default("local"),
+  identitySubject: text("identity_subject"),
+  phone: text("phone"),
+  // Admin-assigned duty station for staff (e.g. "Scarborough")
+  station: text("station"),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  ...timestamps,
+});
+
+export const facilities = sqliteTable("facilities", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  type: text("type", {
+    enum: [
+      "multipurpose",
+      "recreation_ground",
+      "hard_court",
+      "play_park",
+      "sporting_complex",
+      "hall",
+    ],
+  }).notNull(),
+  description: text("description"),
+  address: text("address").notNull(),
+  community: text("community").notNull(),
+  // Capacity / scale
+  capacity: integer("capacity"),
+  // Pricing (TTD). null = free / apply directly.
+  hourlyRate: real("hourly_rate"),
+  halfDayRate: real("half_day_rate"),
+  fullDayRate: real("full_day_rate"),
+  depositAmount: real("deposit_amount"),
+  // Booking windows
+  bookingNoticeDays: integer("booking_notice_days").notNull().default(3),
+  maxAdvanceDays: integer("max_advance_days").notNull().default(90),
+  // Amenities as JSON array of strings.
+  amenities: text("amenities", { mode: "json" }).$type<string[]>(),
+  // Operating slots: JSON array { dow: 0-6, open, close }.
+  openingHours: text("opening_hours", { mode: "json" }).$type<
+    { dow: number; open: string; close: string }[]
+  >(),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  ...timestamps,
+});
+
+// Externally-maintained closures: maintenance, EBC use, etc.
+export const closures = sqliteTable("closures", {
+  id: text("id").primaryKey(),
+  facilityId: text("facility_id")
+    .notNull()
+    .references(() => facilities.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(),
+  fromDate: integer("from_date", { mode: "timestamp" }).notNull(),
+  toDate: integer("to_date", { mode: "timestamp" }).notNull(),
+  ...timestamps,
+});
+
+export const bookings = sqliteTable("bookings", {
+  id: text("id").primaryKey(),
+  reference: text("reference").notNull().unique(), // e.g. THA-BK-000123
+  facilityId: text("facility_id")
+    .notNull()
+    .references(() => facilities.id),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id),
+  // Purpose / event details
+  eventType: text("event_type").notNull(), // wedding, funeral, training, meeting, sports, other
+  eventTitle: text("event_title").notNull(),
+  expectedAttendees: integer("expected_attendees"),
+  // Slot
+  startAt: integer("start_at", { mode: "timestamp" }).notNull(),
+  endAt: integer("end_at", { mode: "timestamp" }).notNull(),
+  // Commercial detail
+  rateApplied: real("rate_applied"),
+  feeAmount: real("fee_amount"),
+  depositPaid: real("deposit_paid").notNull().default(0),
+  // Workflow state
+  status: text("status", {
+    enum: [
+      "submitted",
+      "under_review",
+      "approved",
+      "rejected",
+      "cancelled",
+      "completed",
+    ],
+  })
+    .notNull()
+    .default("submitted"),
+  adminNotes: text("admin_notes"),
+  // Who acted
+  reviewedById: text("reviewed_by_id").references(() => users.id),
+  reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
+  cancelledById: text("cancelled_by_id").references(() => users.id),
+  cancelledAt: integer("cancelled_at", { mode: "timestamp" }),
+  cancellationReason: text("cancellation_reason"),
+  completedAt: integer("completed_at", { mode: "timestamp" }),
+  ...timestamps,
+});
+
+// Full audit trail of status transitions + notes.
+export const bookingEvents = sqliteTable("booking_events", {
+  id: text("id").primaryKey(),
+  bookingId: text("booking_id")
+    .notNull()
+    .references(() => bookings.id, { onDelete: "cascade" }),
+  fromStatus: text("from_status"),
+  toStatus: text("to_status").notNull(),
+  note: text("note"),
+  actorId: text("actor_id").references(() => users.id),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+export type User = typeof users.$inferSelect;
+export type Facility = typeof facilities.$inferSelect;
+export type Booking = typeof bookings.$inferSelect;
+export type BookingEvent = typeof bookingEvents.$inferSelect;
