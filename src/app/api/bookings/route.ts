@@ -30,8 +30,7 @@ export async function POST(req: Request) {
       eventType: parsed.data.eventType,
       eventTitle: parsed.data.eventTitle,
       expectedAttendees: parsed.data.expectedAttendees,
-      startAt: parsed.data.startAt,
-      endAt: parsed.data.endAt,
+      slots: parsed.data.slots,
     });
     return NextResponse.json({ ok: true, ...result }, { status: 201 });
   } catch (err) {

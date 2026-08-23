@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import type { BookingStatus } from "@/lib/bookings";
 import { cn } from "@/lib/ui";
 
@@ -14,22 +15,26 @@ type Props = {
 };
 
 const REVIEW_ACTIONS: { to: BookingStatus; label: string; style: string }[] = [
-  { to: "under_review", label: "Mark under review", style: "border border-line text-ink-soft hover:border-accent hover:text-accent-deep" },
-  { to: "approved", label: "Approve", style: "bg-success text-white hover:opacity-90" },
-  { to: "rejected", label: "Reject", style: "border border-danger/40 text-danger hover:bg-red-bg" },
-  { to: "completed", label: "Mark completed", style: "border border-line text-ink-soft hover:border-accent hover:text-accent-deep" },
+  { to: "under_review", label: "Mark under review", style: "btn-secondary" },
+  { to: "approved", label: "Approve", style: "btn-success" },
+  { to: "rejected", label: "Reject", style: "btn-danger" },
+  { to: "completed", label: "Mark completed", style: "btn-secondary" },
 ];
 
-export function BookingActions({ bookingId, status, role, canReview, canCancel }: Props) {
+export function BookingActions({
+  bookingId,
+  status,
+  role,
+  canReview,
+  canCancel,
+}: Props) {
   const router = useRouter();
+  const reduce = useReducedMotion();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const showReview =
-    canReview &&
-    status !== "cancelled" &&
-    status !== "completed";
+  const showReview = canReview && status !== "cancelled" && status !== "completed";
 
   async function act(to: BookingStatus) {
     setBusy(to);
@@ -52,29 +57,38 @@ export function BookingActions({ bookingId, status, role, canReview, canCancel }
   if (!showReview && !canCancel) return null;
 
   return (
-    <div className="mt-8 rounded-[var(--radius)] border border-line bg-surface p-6">
-      <h2 className="text-xs font-semibold uppercase tracking-widest text-muted">
-        Actions
-      </h2>
-      {error && (
-        <p className="mt-3 rounded-[var(--radius-sm)] border border-danger/30 bg-red-bg px-3 py-2 text-sm text-danger">
-          {error}
-        </p>
-      )}
+    <div className="card card-lg mt-6 p-5 sm:p-6">
+      <h2 className="section-label">Actions</h2>
+
+      <AnimatePresence>
+        {error && (
+          <motion.p
+            initial={reduce ? false : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={reduce ? undefined : { opacity: 0, height: 0 }}
+            className="banner banner-danger mt-3 overflow-hidden"
+            role="alert"
+          >
+            {error}
+          </motion.p>
+        )}
+      </AnimatePresence>
+
       {showReview && (
         <label className="mt-4 block">
-          <span className="text-sm font-medium text-ink-soft">
-            Staff note <span className="text-muted">(optional)</span>
+          <span className="field-label">
+            Staff note <span className="font-normal text-muted">(optional)</span>
           </span>
           <textarea
             rows={2}
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Reason or instructions for the applicant"
-            className="mt-1.5 w-full rounded-[var(--radius-sm)] border border-line bg-background px-3 py-2.5 text-sm outline-none transition-colors focus:border-accent"
+            className="field mt-1.5 resize-y"
           />
         </label>
       )}
+
       <div className="mt-4 flex flex-wrap gap-2">
         {showReview &&
           REVIEW_ACTIONS.map((a) => (
@@ -82,24 +96,47 @@ export function BookingActions({ bookingId, status, role, canReview, canCancel }
               key={a.to}
               disabled={busy !== null}
               onClick={() => void act(a.to)}
-              className={cn(
-                "rounded-[var(--radius-sm)] px-4 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                a.style
-              )}
+              className={cn("btn", a.style)}
             >
-              {busy === a.to ? "Working…" : a.label}
+              {busy === a.to ? (
+                <>
+                  <Spinner />
+                  Working…
+                </>
+              ) : (
+                a.label
+              )}
             </button>
           ))}
+
         {canCancel && status !== "cancelled" && (
           <button
             disabled={busy !== null}
             onClick={() => void act("cancelled")}
-            className="rounded-[var(--radius-sm)] border border-danger/40 px-4 py-2.5 text-sm font-semibold text-danger transition-colors hover:bg-red-bg disabled:cursor-not-allowed disabled:opacity-50"
+            className="btn btn-danger"
           >
-            {busy === "cancelled" ? "Cancelling…" : role === "user" ? "Cancel my booking" : "Cancel booking"}
+            {busy === "cancelled" ? (
+              <>
+                <Spinner />
+                Cancelling…
+              </>
+            ) : role === "user" ? (
+              "Cancel my booking"
+            ) : (
+              "Cancel booking"
+            )}
           </button>
         )}
       </div>
     </div>
+  );
+}
+
+function Spinner() {
+  return (
+    <span
+      aria-hidden="true"
+      className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current/30 border-t-current"
+    />
   );
 }

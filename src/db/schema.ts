@@ -113,6 +113,21 @@ export const closures = sqliteTable("closures", {
   ...timestamps,
 });
 
+// Admin-marked unavailable windows for a facility (maintenance, private hire,
+// offline bookings). Only "unavailable" windows are stored; the "available"
+// action removes/contracts them so a booked slot can never be re-opened.
+export const availabilityOverrides = sqliteTable("availability_overrides", {
+  id: text("id").primaryKey(),
+  facilityId: text("facility_id")
+    .notNull()
+    .references(() => facilities.id, { onDelete: "cascade" }),
+  startAt: integer("start_at", { mode: "timestamp" }).notNull(),
+  endAt: integer("end_at", { mode: "timestamp" }).notNull(),
+  reason: text("reason"),
+  createdById: text("created_by_id").references(() => users.id),
+  ...timestamps,
+});
+
 export const bookings = sqliteTable("bookings", {
   id: text("id").primaryKey(),
   reference: text("reference").notNull().unique(), // e.g. THA-BK-000123
@@ -126,7 +141,7 @@ export const bookings = sqliteTable("bookings", {
   eventType: text("event_type").notNull(), // wedding, funeral, training, meeting, sports, other
   eventTitle: text("event_title").notNull(),
   expectedAttendees: integer("expected_attendees"),
-  // Slot
+  // Slot window: earliest start / latest end across all slots (display cache).
   startAt: integer("start_at", { mode: "timestamp" }).notNull(),
   endAt: integer("end_at", { mode: "timestamp" }).notNull(),
   // Commercial detail
@@ -157,6 +172,18 @@ export const bookings = sqliteTable("bookings", {
   ...timestamps,
 });
 
+// Individual day/time slots of a booking. A booking covers one or more slots
+// (e.g. training on Mon/Wed/Fri, each with its own start/end).
+export const bookingSlots = sqliteTable("booking_slots", {
+  id: text("id").primaryKey(),
+  bookingId: text("booking_id")
+    .notNull()
+    .references(() => bookings.id, { onDelete: "cascade" }),
+  startAt: integer("start_at", { mode: "timestamp" }).notNull(),
+  endAt: integer("end_at", { mode: "timestamp" }).notNull(),
+  ...timestamps,
+});
+
 // Full audit trail of status transitions + notes.
 export const bookingEvents = sqliteTable("booking_events", {
   id: text("id").primaryKey(),
@@ -172,7 +199,29 @@ export const bookingEvents = sqliteTable("booking_events", {
     .$defaultFn(() => new Date()),
 });
 
+// Per-user inbox: in-app notification center + email dispatch hook.
+export const notifications = sqliteTable("notifications", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  type: text("type", { enum: ["booking_created", "status_changed"] }).notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  bookingId: text("booking_id").references(() => bookings.id, {
+    onDelete: "cascade",
+  }),
+  readAt: integer("read_at", { mode: "timestamp" }),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 export type User = typeof users.$inferSelect;
 export type Facility = typeof facilities.$inferSelect;
 export type Booking = typeof bookings.$inferSelect;
+export type BookingSlot = typeof bookingSlots.$inferSelect;
 export type BookingEvent = typeof bookingEvents.$inferSelect;
+export type AvailabilityOverride = typeof availabilityOverrides.$inferSelect;
+export type Closure = typeof closures.$inferSelect;
+export type Notification = typeof notifications.$inferSelect;

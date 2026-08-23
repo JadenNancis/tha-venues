@@ -2,9 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 
-export function LoginForm() {
+export function LoginForm({ next }: { next?: string }) {
   const router = useRouter();
+  const reduce = useReducedMotion();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -25,45 +27,66 @@ export function LoginForm() {
       setError(body?.message ?? "Sign in failed. Try again.");
       return;
     }
-    router.push("/");
+    router.push(next || "/");
     router.refresh();
   }
 
   return (
-    <form onSubmit={submit} className="mt-6 space-y-4">
-      {error && (
-        <p className="rounded-[var(--radius)] border border-danger/30 bg-red-bg px-4 py-3 text-sm text-danger">
-          {error}
-        </p>
-      )}
+    <form onSubmit={submit} className="mt-7 space-y-4">
+      <AnimatePresence>
+        {error && (
+          <motion.p
+            initial={reduce ? false : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={reduce ? undefined : { opacity: 0, height: 0 }}
+            className="banner banner-danger overflow-hidden"
+            role="alert"
+          >
+            {error}
+          </motion.p>
+        )}
+      </AnimatePresence>
+
       <label className="block">
-        <span className="text-sm font-medium text-ink-soft">Email</span>
+        <span className="field-label">Email</span>
         <input
           type="email"
           required
           autoComplete="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          className="mt-1.5 w-full rounded-[var(--radius-sm)] border border-line bg-surface px-3 py-2.5 text-sm outline-none transition-colors focus:border-accent"
+          className="field mt-1.5"
         />
       </label>
+
       <label className="block">
-        <span className="text-sm font-medium text-ink-soft">Password</span>
+        <span className="field-label">Password</span>
         <input
           type="password"
           required
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className="mt-1.5 w-full rounded-[var(--radius-sm)] border border-line bg-surface px-3 py-2.5 text-sm outline-none transition-colors focus:border-accent"
+          className="field mt-1.5"
         />
       </label>
+
       <button
         type="submit"
         disabled={busy}
-        className="w-full rounded-[var(--radius-sm)] bg-accent px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-accent-deep disabled:cursor-not-allowed disabled:opacity-60"
+        className="btn btn-primary btn-lg btn-block !mt-6"
       >
-        {busy ? "Signing in…" : "Sign in"}
+        {busy ? (
+          <>
+            <span
+              aria-hidden="true"
+              className="h-4 w-4 animate-spin rounded-full border-2 border-white/35 border-t-white"
+            />
+            Signing in…
+          </>
+        ) : (
+          "Sign in"
+        )}
       </button>
     </form>
   );

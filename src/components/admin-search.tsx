@@ -1,34 +1,34 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { SearchField } from "@/components/search-field";
 
 export function AdminSearch() {
   const router = useRouter();
   const params = useSearchParams();
-  const [q, setQ] = useState(params.get("q") ?? "");
 
-  function submit(e: React.FormEvent) {
+  function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const q = String(new FormData(e.currentTarget).get("q") ?? "").trim();
     const next = new URLSearchParams(params.toString());
-    if (q.trim()) next.set("q", q.trim());
+    if (q) next.set("q", q);
     else next.delete("q");
     router.push(`/admin?${next.toString()}`);
   }
 
   return (
-    <form onSubmit={submit} className="flex items-center gap-2">
-      <input
-        type="search"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Search reference, event, applicant…"
-        className="w-64 rounded-[var(--radius-sm)] border border-line bg-surface px-3 py-2 text-sm outline-none transition-colors focus:border-accent"
+    <form
+      onSubmit={submit}
+      className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:items-center sm:gap-3"
+    >
+      <SearchField
+        name="q"
+        defaultValue={params.get("q") ?? ""}
+        placeholder="Reference, event, applicant…"
+        aria-label="Search bookings"
+        className="w-full sm:w-80"
       />
-      <button
-        type="submit"
-        className="rounded-[var(--radius-sm)] border border-line px-4 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-accent hover:text-accent-deep"
-      >
+      <button type="submit" className="btn btn-secondary h-11 w-full sm:w-auto sm:px-6">
         Search
       </button>
     </form>

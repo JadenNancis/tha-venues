@@ -1,13 +1,24 @@
-import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, gt, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  availabilityOverrides,
   bookingEvents,
+  bookingSlots,
   bookings,
   closures,
   facilities,
   users,
 } from "@/db/schema";
 import { revalidatePath } from "next/cache";
+import { notifyStaff, notifyUser } from "@/lib/notifications";
+
+function formatMoney(amount: number | null | undefined): string {
+  if (amount == null) return "";
+  return `TT$${amount.toLocaleString("en-TT", {
+    minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
 
 export const BOOKING_STATUSES = [
   "submitted",
@@ -62,14 +73,15 @@ export async function nextReference(): Promise<string> {
   return `THA-BK-${String(n).padStart(6, "0")}`;
 }
 
+export type BookingSlotInput = { startAt: Date; endAt: Date };
+
 export type CreateBookingInput = {
   facilityId: string;
   userId: string;
   eventType: string;
   eventTitle: string;
   expectedAttendees?: number;
-  startAt: Date;
-  endAt: Date;
+  slots: BookingSlotInput[];
 };
 
 export class BookingError extends Error {}
@@ -95,37 +107,60 @@ export async function createBooking(
     );
   }
 
-  const start = new Date(input.startAt);
-  const end = new Date(input.endAt);
-  if (end <= start) throw new BookingError("End time must be after start time");
-  if (start < new Date()) throw new BookingError("Cannot book a slot in the past");
+  if (!input.slots.length) {
+    throw new BookingError("At least one day/time slot is required");
+  }
+
+  const slots = input.slots
+    .map((s) => ({ start: new Date(s.startAt), end: new Date(s.endAt) }))
+    .sort((a, b) => a.start.getTime() - b.start.getTime());
 
   const today = new Date();
   const earliest = new Date(today);
   earliest.setDate(earliest.getDate() + (facility.bookingNoticeDays ?? 3));
-  if (start < earliest) {
-    throw new BookingError(
-      `Booking must be at least ${facility.bookingNoticeDays ?? 3} day(s) in advance`
-    );
-  }
-
   const latest = new Date(today);
   latest.setDate(latest.getDate() + (facility.maxAdvanceDays ?? 90));
-  if (start > latest) {
-    throw new BookingError(
-      `Bookings can be made at most ${facility.maxAdvanceDays ?? 90} days in advance`
-    );
+
+  for (const slot of slots) {
+    if (slot.end <= slot.start) {
+      throw new BookingError("End time must be after start time");
+    }
+    if (slot.start < new Date()) {
+      throw new BookingError("Cannot book a slot in the past");
+    }
+    if (slot.start < earliest) {
+      throw new BookingError(
+        `Booking must be at least ${facility.bookingNoticeDays ?? 3} day(s) in advance`
+      );
+    }
+    if (slot.start > latest) {
+      throw new BookingError(
+        `Bookings can be made at most ${facility.maxAdvanceDays ?? 90} days in advance`
+      );
+    }
   }
 
-  // Facility closure check.
+  // Duplicate slots for the same window are pointless — reject exact repeats.
+  const seen = new Set<string>();
+  for (const slot of slots) {
+    const key = `${slot.start.getTime()}:${slot.end.getTime()}`;
+    if (seen.has(key)) {
+      throw new BookingError("Duplicate time slots are not allowed");
+    }
+    seen.add(key);
+  }
+
+  // Facility closure check (any slot must not fall inside a closure).
+  const rangeStart = slots[0].start;
+  const rangeEnd = slots[slots.length - 1].end;
   const closure = await db
     .select()
     .from(closures)
     .where(
       and(
         eq(closures.facilityId, facility.id),
-        lt(closures.fromDate, end),
-        gte(closures.toDate, start)
+        lt(closures.fromDate, rangeEnd),
+        gte(closures.toDate, rangeStart)
       )
     )
     .limit(1)
@@ -134,29 +169,54 @@ export async function createBooking(
     throw new BookingError(`Facility is closed during this period: ${closure.reason}`);
   }
 
-  // Overlap check against existing approved/under-review bookings.
+  // Admin-marked unavailable windows.
+  const blockedOverride = await db
+    .select({ id: availabilityOverrides.id })
+    .from(availabilityOverrides)
+    .where(
+      and(
+        eq(availabilityOverrides.facilityId, facility.id),
+        lt(availabilityOverrides.startAt, rangeEnd),
+        gt(availabilityOverrides.endAt, rangeStart)
+      )
+    )
+    .limit(1)
+    .then((r) => r[0]);
+  if (blockedOverride) {
+    throw new BookingError(
+      "One of the selected slots has been marked unavailable by the facility. Pick another time."
+    );
+  }
+
+  // Overlap check against existing approved/under-review booking slots.
   const overlap = await db
-    .select({ id: bookings.id })
-    .from(bookings)
+    .select({ id: bookingSlots.id })
+    .from(bookingSlots)
+    .innerJoin(bookings, eq(bookings.id, bookingSlots.bookingId))
     .where(
       and(
         eq(bookings.facilityId, facility.id),
         sql`${bookings.status} IN ('submitted', 'under_review', 'approved')`,
-        lt(bookings.startAt, end),
-        gte(bookings.endAt, start)
+        lt(bookingSlots.startAt, rangeEnd),
+        gt(bookingSlots.endAt, rangeStart)
       )
     )
     .limit(1)
     .then((r) => r[0]);
   if (overlap) {
     throw new BookingError(
-      "This slot overlaps an existing booking for the facility. Pick another time."
+      "One of the selected slots overlaps an existing booking for the facility. Pick another time."
     );
   }
 
   const reference = await nextReference();
-
   const bookingId = crypto.randomUUID();
+
+  const fee = slots.reduce(
+    (sum, slot) => sum + (computeFee(facility, slot.start, slot.end) ?? 0),
+    0
+  );
+
   db.transaction((tx) => {
     tx.insert(bookings)
       .values({
@@ -167,21 +227,75 @@ export async function createBooking(
         eventType: input.eventType,
         eventTitle: input.eventTitle,
         expectedAttendees: input.expectedAttendees,
-        startAt: start,
-        endAt: end,
+        startAt: rangeStart,
+        endAt: rangeEnd,
         status: "submitted",
-        feeAmount: computeFee(facility, start, end),
+        feeAmount: fee > 0 ? fee : null,
       })
       .run();
+    for (const slot of slots) {
+      tx.insert(bookingSlots)
+        .values({
+          id: crypto.randomUUID(),
+          bookingId,
+          startAt: slot.start,
+          endAt: slot.end,
+        })
+        .run();
+    }
     tx.insert(bookingEvents)
       .values({
         id: crypto.randomUUID(),
         bookingId,
         toStatus: "submitted",
-        note: "Booking submitted",
+        note: input.slots.length > 1 ? `Booking submitted (${input.slots.length} slots)` : "Booking submitted",
         actorId: input.userId,
       })
       .run();
+  });
+
+  const applicant = await db
+    .select({ name: users.name, email: users.email })
+    .from(users)
+    .where(eq(users.id, input.userId))
+    .limit(1)
+    .then((r) => r[0]);
+
+  const dayCount = slots.length;
+  const summary =
+    dayCount > 1
+      ? `${dayCount} day${dayCount > 1 ? "s" : ""}, from ${slots[0].start.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
+      : `${slots[0].start.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })} at ${slots[0].start.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+
+  await notifyUser({
+    userId: input.userId,
+    type: "booking_created",
+    title: "Booking submitted",
+    body: `Your booking of ${facility.name} (${reference}) has been submitted for review.`,
+    bookingId,
+    email: applicant
+      ? {
+          to: applicant.email,
+          subject: `Booking request received — ${reference}`,
+          text: [
+            `Hi ${applicant.name},`,
+            ``,
+            `We've received your booking request for ${facility.name}.`,
+            `Reference: ${reference}`,
+            `When: ${summary}`,
+            ``,
+            `A THA officer will review it and you'll be notified of the decision.`,
+            `You can track progress at any time from "My bookings".`,
+          ].join("\n"),
+        }
+      : undefined,
+  });
+
+  await notifyStaff({
+    type: "booking_created",
+    title: "New booking request",
+    body: `${applicant?.name ?? "A citizen"} booked ${facility.name} · ${reference}.`,
+    bookingId,
   });
 
   revalidatePath("/facilities/[slug]");
@@ -264,6 +378,78 @@ export async function transitionBooking(
       .run();
   });
 
+  const [facility, applicant] = await Promise.all([
+    db
+      .select({ name: facilities.name, depositAmount: facilities.depositAmount })
+      .from(facilities)
+      .where(eq(facilities.id, booking.facilityId))
+      .limit(1)
+      .then((r) => r[0]),
+    db
+      .select({ name: users.name, email: users.email })
+      .from(users)
+      .where(eq(users.id, booking.userId))
+      .limit(1)
+      .then((r) => r[0]),
+  ]);
+
+  const facilityName = facility?.name ?? "the facility";
+  const selfCancelled = role === "user" && booking.userId === actorId && to === "cancelled";
+
+  // A user cancelling their own booking doesn't need to be told — but staff do,
+  // so they know the slot is freed.
+  if (selfCancelled) {
+    await notifyStaff({
+      type: "status_changed",
+      title: "Booking cancelled",
+      body: `${applicant?.name ?? "The applicant"} cancelled ${booking.reference} (${facilityName}).`,
+      bookingId,
+    });
+  } else {
+    const copy: Record<BookingStatus, { title: string; body: string }> = {
+      submitted: { title: "Booking submitted", body: `Your booking ${booking.reference} is submitted for review.` },
+      under_review: {
+        title: "Booking under review",
+        body: `Your booking ${booking.reference} for ${facilityName} is now under review by THA staff.`,
+      },
+      approved: {
+        title: "Booking approved",
+        body: `Good news — your booking ${booking.reference} for ${facilityName} has been approved.${
+          facility?.depositAmount
+            ? ` A deposit of ${formatMoney(facility.depositAmount)} is due at the Division of Community Development office.`
+            : ""
+        }`,
+      },
+      rejected: {
+        title: "Booking not approved",
+        body: `Your booking ${booking.reference} for ${facilityName} was not approved.${note ? ` Reason: ${note}` : ""}`,
+      },
+      cancelled: {
+        title: "Booking cancelled",
+        body: `Your booking ${booking.reference} for ${facilityName} has been cancelled.${note ? ` Reason: ${note}` : ""}`,
+      },
+      completed: {
+        title: "Booking completed",
+        body: `Your booking ${booking.reference} for ${facilityName} is marked completed. Thanks for using THA Venues.`,
+      },
+    };
+
+    await notifyUser({
+      userId: booking.userId,
+      type: "status_changed",
+      title: copy[to].title,
+      body: copy[to].body,
+      bookingId,
+      email: applicant
+        ? {
+            to: applicant.email,
+            subject: `${copy[to].title} — ${booking.reference}`,
+            text: `Hi ${applicant.name},\n\n${copy[to].body}\n\nReference: ${booking.reference}\nTrack it anytime from "My bookings".`,
+          }
+        : undefined,
+    });
+  }
+
   revalidatePath("/bookings");
   revalidatePath("/admin");
 }
@@ -285,10 +471,18 @@ export async function getBookingWithDetails(bookingId: string) {
 
   const first = rows[0];
   if (!first) return null;
+
+  const slots = await db
+    .select()
+    .from(bookingSlots)
+    .where(eq(bookingSlots.bookingId, bookingId))
+    .orderBy(asc(bookingSlots.startAt));
+
   return {
     booking: first.booking,
     facility: first.facility,
     user: first.user,
+    slots,
     events: rows
       .map((r) => r.events)
       .filter((e): e is NonNullable<typeof e> => e != null),

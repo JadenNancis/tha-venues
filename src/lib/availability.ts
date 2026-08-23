@@ -1,6 +1,6 @@
-import { and, eq, lt, gte, sql } from "drizzle-orm";
+import { and, eq, gt, lt, gte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { bookings, closures, facilities } from "@/db/schema";
+import { availabilityOverrides, bookingSlots, bookings, closures, facilities } from "@/db/schema";
 
 // Returns whether a given [start, end) window is free for the facility.
 // Conservative: treats submitted + under_review + approved as blocking.
@@ -11,15 +11,16 @@ export async function isSlotFree(
   excludeBookingId?: string
 ): Promise<boolean> {
   const overlap = await db
-    .select({ id: bookings.id })
-    .from(bookings)
+    .select({ id: bookingSlots.id })
+    .from(bookingSlots)
+    .innerJoin(bookings, eq(bookings.id, bookingSlots.bookingId))
     .where(
       and(
         eq(bookings.facilityId, facilityId),
         sql`${bookings.status} IN ('submitted', 'under_review', 'approved')`,
-        lt(bookings.startAt, end),
-        gte(bookings.endAt, start),
-        ...(excludeBookingId ? [sql`${bookings.id} != ${excludeBookingId}`] : [])
+        lt(bookingSlots.startAt, end),
+        gt(bookingSlots.endAt, start),
+        ...(excludeBookingId ? [sql`${bookingSlots.bookingId} != ${excludeBookingId}`] : [])
       )
     )
     .limit(1)
@@ -40,7 +41,22 @@ export async function isSlotFree(
     .limit(1)
     .then((r) => r[0]);
 
-  return !closure;
+  if (closure) return false;
+
+  const blockedOverride = await db
+    .select({ id: availabilityOverrides.id })
+    .from(availabilityOverrides)
+    .where(
+      and(
+        eq(availabilityOverrides.facilityId, facilityId),
+        lt(availabilityOverrides.startAt, end),
+        gt(availabilityOverrides.endAt, start)
+      )
+    )
+    .limit(1)
+    .then((r) => r[0]);
+
+  return !blockedOverride;
 }
 
 export type DaySlots = {
@@ -88,14 +104,15 @@ export async function getAvailability(
   if (!facility) return [];
 
   const existing = await db
-    .select({ startAt: bookings.startAt, endAt: bookings.endAt })
-    .from(bookings)
+    .select({ startAt: bookingSlots.startAt, endAt: bookingSlots.endAt })
+    .from(bookingSlots)
+    .innerJoin(bookings, eq(bookings.id, bookingSlots.bookingId))
     .where(
       and(
         eq(bookings.facilityId, facilityId),
         sql`${bookings.status} IN ('submitted', 'under_review', 'approved')`,
-        lt(bookings.startAt, to),
-        gte(bookings.endAt, from)
+        lt(bookingSlots.startAt, to),
+        gte(bookingSlots.endAt, from)
       )
     );
 
@@ -107,6 +124,17 @@ export async function getAvailability(
         eq(closures.facilityId, facilityId),
         lt(closures.fromDate, to),
         gte(closures.toDate, from)
+      )
+    );
+
+  const activeOverrides = await db
+    .select({ startAt: availabilityOverrides.startAt, endAt: availabilityOverrides.endAt })
+    .from(availabilityOverrides)
+    .where(
+      and(
+        eq(availabilityOverrides.facilityId, facilityId),
+        lt(availabilityOverrides.startAt, to),
+        gt(availabilityOverrides.endAt, from)
       )
     );
 
@@ -127,7 +155,10 @@ export async function getAvailability(
         const blockedByClosure = activeClosures.some(
           (c) => c.fromDate < sEnd && c.toDate > sStart
         );
-        s.free = !blockedByBooking && !blockedByClosure;
+        const blockedByOverride = activeOverrides.some(
+          (o) => o.startAt < sEnd && o.endAt > sStart
+        );
+        s.free = !blockedByBooking && !blockedByClosure && !blockedByOverride;
       }
       results.push(slots);
     }

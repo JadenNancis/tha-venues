@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { getCachedSession } from "@/lib/auth";
 import { RegisterForm } from "@/components/register-form";
+import { AuthShell } from "@/components/auth-shell";
+import { PageTransition } from "@/components/page-transition";
 import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
@@ -10,20 +12,29 @@ export default async function RegisterPage() {
   if (session) redirect("/");
 
   return (
-    <div className="mx-auto flex max-w-md flex-col px-6 py-16">
-      <div className="reveal rounded-[var(--radius)] border border-line bg-surface p-8">
-        <h1 className="text-2xl font-semibold tracking-tight">Create an account</h1>
-        <p className="mt-2 text-sm text-muted">
-          Register to request bookings. TobagoID sign-in is coming soon.
-        </p>
+    <PageTransition>
+      <AuthShell
+        title="Create an account"
+        subtitle="Register to request bookings. TobagoID sign-in is coming soon."
+        highlights={[
+          "Free to register — no paperwork",
+          "Book halls, grounds, courts and complexes",
+          "Keep every booking reference in one place",
+        ]}
+        footer={
+          <>
+            Already registered?{" "}
+            <Link
+              href="/login"
+              className="font-semibold text-accent-deep hover:underline"
+            >
+              Sign in
+            </Link>
+          </>
+        }
+      >
         <RegisterForm />
-        <p className="mt-6 text-sm text-muted">
-          Already registered?{" "}
-          <Link href="/login" className="font-medium text-accent-deep hover:underline">
-            Sign in
-          </Link>
-        </p>
-      </div>
-    </div>
+      </AuthShell>
+    </PageTransition>
   );
 }

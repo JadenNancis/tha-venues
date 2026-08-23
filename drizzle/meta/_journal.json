@@ -15,6 +15,27 @@
       "when": 1787071123980,
       "tag": "0001_funny_mandrill",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1787081581485,
+      "tag": "0002_availability_overrides",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1787162622495,
+      "tag": "0003_booking_slots",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1787240948723,
+      "tag": "0004_notifications",
+      "breakpoints": true
     }
   ]
 }

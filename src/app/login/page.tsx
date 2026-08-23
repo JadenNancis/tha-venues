@@ -1,29 +1,52 @@
 import Link from "next/link";
 import { getCachedSession } from "@/lib/auth";
 import { LoginForm } from "@/components/login-form";
+import { AuthShell } from "@/components/auth-shell";
+import { PageTransition } from "@/components/page-transition";
 import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
-export default async function LoginPage() {
-  const session = await getCachedSession().catch(() => null);
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string }>;
+}) {
+  const [{ next: rawNext }, session] = await Promise.all([
+    searchParams,
+    getCachedSession().catch(() => null),
+  ]);
   if (session) redirect("/");
 
+  const next =
+    rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")
+      ? rawNext
+      : undefined;
+
   return (
-    <div className="mx-auto flex max-w-md flex-col px-6 py-16">
-      <div className="reveal rounded-[var(--radius)] border border-line bg-surface p-8">
-        <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
-        <p className="mt-2 text-sm text-muted">
-          Book and manage community &amp; sporting facilities across Tobago.
-        </p>
-        <LoginForm />
-        <p className="mt-6 text-sm text-muted">
-          New here?{" "}
-          <Link href="/register" className="font-medium text-accent-deep hover:underline">
-            Create an account
-          </Link>
-        </p>
-      </div>
-    </div>
+    <PageTransition>
+      <AuthShell
+        title="Sign in"
+        subtitle="Book and manage community & sporting facilities across Tobago."
+        highlights={[
+          "Live availability, day by day",
+          "Submit and track requests online",
+          "Email and in-app updates on every status change",
+        ]}
+        footer={
+          <>
+            New here?{" "}
+            <Link
+              href="/register"
+              className="font-semibold text-accent-deep hover:underline"
+            >
+              Create an account
+            </Link>
+          </>
+        }
+      >
+        <LoginForm next={next} />
+      </AuthShell>
+    </PageTransition>
   );
 }
